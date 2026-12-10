@@ -1,0 +1,261 @@
+
+package com.alpha.gamebooster
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.BatteryManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+data class DeviceStats(
+    val ramUsed: Long,
+    val ramTotal: Long,
+    val battery: Int,
+    val temperature: Float,
+    val refreshRate: Float
+)
+
+data class Game(
+    val name: String,
+    val packageName: String
+)
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        setContent {
+            GameBoosterApp(this)
+        }
+    }
+}
+
+fun readDeviceStats(context: Context): DeviceStats {
+    val manager = context.getSystemService(
+        Context.ACTIVITY_SERVICE
+    ) as ActivityManager
+
+    val memory = ActivityManager.MemoryInfo()
+    manager.getMemoryInfo(memory)
+
+    val batteryIntent = context.registerReceiver(
+        null,
+        IntentFilterCompat.batteryChanged()
+    )
+
+    val level = batteryIntent?.getIntExtra(
+        BatteryManager.EXTRA_LEVEL, 0
+    ) ?: 0
+
+    val scale = batteryIntent?.getIntExtra(
+        BatteryManager.EXTRA_SCALE, 100
+    ) ?: 100
+
+    val temp = batteryIntent?.getIntExtra(
+        BatteryManager.EXTRA_TEMPERATURE, 0
+    ) ?: 0
+
+    val refresh = context.displayRefreshRate()
+
+    return DeviceStats(
+        ramUsed = memory.totalMem - memory.availMem,
+        ramTotal = memory.totalMem,
+        battery = if (scale > 0) level * 100 / scale else 0,
+        temperature = temp / 10f,
+        refreshRate = refresh
+    )
+}
+
+fun Context.displayRefreshRate(): Float {
+    return if (android.os.Build.VERSION.SDK_INT >= 30) {
+        display?.refreshRate ?: 60f
+    } else {
+        @Suppress("DEPRECATION")
+        (getSystemService(Context.WINDOW_SERVICE)
+            as android.view.WindowManager)
+            .defaultDisplay.refreshRate
+    }
+}
+
+object IntentFilterCompat {
+    fun batteryChanged(): android.content.IntentFilter {
+        return android.content.IntentFilter(
+            Intent.ACTION_BATTERY_CHANGED
+        )
+    }
+}
+
+@Composable
+fun GameBoosterApp(context: Context) {
+
+    var stats by remember {
+        mutableStateOf(readDeviceStats(context))
+    }
+
+    var games by remember {
+        mutableStateOf(emptyList<Game>())
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            stats = readDeviceStats(context)
+            delay(2000)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+
+        games = context.packageManager
+            .queryIntentActivities(intent, 0)
+            .map {
+                Game(
+                    it.loadLabel(context.packageManager).toString(),
+                    it.activityInfo.packageName
+                )
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.name }
+    }
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF80CBC4),
+            background = Color(0xFF101114),
+            surface = Color(0xFF1B1D22)
+        )
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF101114))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Text(
+                    "GAME BOOSTER",
+                    color = Color.White,
+                    fontSize = 25.sp
+                )
+                Text(
+                    "Galaxy Edition · v0.1",
+                    color = Color.Gray
+                )
+            }
+
+            item {
+                StatCard(
+                    "RAM USED",
+                    "${stats.ramUsed / 1048576} MB / " +
+                        "${stats.ramTotal / 1048576} MB"
+                )
+            }
+
+            item {
+                StatCard(
+                    "BATTERY",
+                    "${stats.battery}%"
+                )
+            }
+
+            item {
+                StatCard(
+                    "BATTERY TEMPERATURE",
+                    "${stats.temperature} °C"
+                )
+            }
+
+            item {
+                StatCard(
+                    "DISPLAY REFRESH RATE",
+                    "${stats.refreshRate} Hz"
+                )
+            }
+
+            item {
+                Text(
+                    "YOUR APPLICATIONS",
+                    color = Color.White,
+                    fontSize = 19.sp
+                )
+            }
+
+            items(games) { game ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFF1B1D22)
+                    ),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement =
+                            Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                game.name,
+                                color = Color.White
+                            )
+                            Text(
+                                game.packageName,
+                                color = Color.Gray,
+                                fontSize = 10.sp
+                            )
+                        }
+
+                        Button(onClick = {
+                            context.packageManager
+                                .getLaunchIntentForPackage(
+                                    game.packageName
+                                )?.let(context::startActivity)
+                        }) {
+                            Text("PLAY")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StatCard(title: String, value: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = Color(0xFF1B1D22)
+        ),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp)
+        ) {
+            Text(title, color = Color.Gray, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(value, color = Color.White, fontSize = 22.sp)
+        }
+    }
+}
